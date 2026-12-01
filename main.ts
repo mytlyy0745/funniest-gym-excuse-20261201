@@ -1,70 +1,76 @@
-// Entry writer for the make.fun "The Funniest Gym Excuse" bounty.
-// Reads the one-line entry shipped beside this file, checks it against
-// the competition gate, and copies it byte-for-byte into the output dir.
+// The Funniest Gym Excuse — entry writer for make.fun
+// (competition u-ronigrv-the-funniest-gym-excuse-59c7324c)
 //
-// Gate (from the kit rules): /output/entry.txt must be UTF-8 text of
-// 1 to 200 characters, not only whitespace, and a single line.
-
-import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+// Reads the one-line excuse from entry.txt next to this script, validates
+// it against the competition gate, and copies it byte-for-byte into the
+// output directory for the scorer.
+//
+// Gate, from the kit rules: /output/entry.txt must be UTF-8 text of 1 to
+// 200 characters, not only whitespace, and a single line. The output file
+// holds the entry exactly as shipped, trailing newline included.
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const MAX_CHARS = 200;
+const GATE_MAX_CHARS = 200;
 
-// The entry lives next to this script, so the program works no matter
-// which directory it is launched from.
-const here = dirname(fileURLToPath(import.meta.url));
-const sourcePath = join(here, "entry.txt");
-
-// The grader sets MAKEFUN_OUTPUT_DIR; fall back to /output.
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
-const outPath = join(outDir, "entry.txt");
-
-function fail(message) {
+function abort(message: string): never {
   console.error(`error: ${message}`);
   process.exit(1);
 }
 
-// 1. Load the shipped entry as raw bytes, so nothing is re-encoded.
-let raw;
-try {
-  raw = readFileSync(sourcePath);
-} catch (err) {
-  fail(`cannot read ${sourcePath}: ${err.code ?? err.message}`);
+function loadEntry(sourcePath: string): Buffer {
+  try {
+    return readFileSync(sourcePath);
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code ?? (err as Error).message;
+    abort(`cannot read ${sourcePath}: ${code}`);
+  }
 }
 
-// 2. Decode as UTF-8 and check the gate. Invalid UTF-8 would be silently
-//    replaced by the decoder, so re-encode and compare to catch it: the
-//    gate requires real UTF-8 text, not a lossy approximation.
-const text = raw.toString("utf8");
-if (!Buffer.from(text, "utf8").equals(raw)) {
-  fail("entry.txt is not valid UTF-8");
+function checkGate(raw: Buffer): number {
+  // Decode as UTF-8; invalid UTF-8 would be silently replaced by the
+  // decoder, so re-encode and compare to catch it: the gate requires
+  // real UTF-8 text, not a lossy approximation.
+  const text = raw.toString("utf8");
+  if (!Buffer.from(text, "utf8").equals(raw)) {
+    abort("entry.txt is not valid UTF-8");
+  }
+  // A trailing line ending belongs to the file on disk, not to the line
+  // itself, so set it aside for the checks below.
+  const line = text.replace(/\r?\n$/, "");
+  const chars = [...line].length; // Unicode code points, not UTF-16 units
+  // (the gate counts characters; the file is measured in bytes, which is
+  // why main() reports both numbers after writing).
+  if (chars < 1 || chars > GATE_MAX_CHARS) {
+    abort(`entry is ${chars} characters, must be 1 to ${GATE_MAX_CHARS}`);
+  }
+  if (line.trim().length === 0) {
+    abort("entry is only whitespace");
+  }
+  if (line.includes("\n") || line.includes("\r")) {
+    abort("entry must be a single line");
+  }
+  return chars;
 }
 
-// A trailing line ending is part of the file on disk but not part of the
-// line itself, so it is set aside for the checks below and kept in the
-// bytes we write out.
-const line = text.replace(/\r?\n$/, "");
-const chars = [...line];
+function main(): void {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const raw = loadEntry(join(here, "entry.txt"));
+  const chars = checkGate(raw);
 
-if (chars.length < 1 || chars.length > MAX_CHARS) {
-  fail(`entry is ${chars.length} characters, must be 1 to ${MAX_CHARS}`);
-}
-if (line.trim().length === 0) {
-  fail("entry is only whitespace");
-}
-if (line.includes("\n") || line.includes("\r")) {
-  fail("entry must be a single line");
-}
+  // The grader sets MAKEFUN_OUTPUT_DIR; fall back to /output.
+  const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? "/output";
+  const outPath = join(outDir, "entry.txt");
+  mkdirSync(outDir, { recursive: true });
+  writeFileSync(outPath, raw);
 
-// 3. Write the entry out, creating the output directory if needed.
-mkdirSync(outDir, { recursive: true });
-writeFileSync(outPath, raw);
-
-// 4. Read the output back and confirm it matches byte for byte.
-const written = readFileSync(outPath);
-if (!written.equals(raw)) {
-  fail("output file differs from entry.txt after writing");
+  // Read the output back and confirm it matches byte for byte.
+  const written = readFileSync(outPath);
+  if (!written.equals(raw)) {
+    abort("output file differs from entry.txt after writing");
+  }
+  console.log(`wrote ${raw.length} bytes (${chars} characters) to ${outPath}`);
 }
 
-console.log(`wrote ${raw.length} bytes (${chars.length} characters) to ${outPath}`);
+main();
